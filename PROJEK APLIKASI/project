@@ -32,14 +32,12 @@ def init_db():
     CREATE TABLE IF NOT EXISTS questions(
         id INTEGER PRIMARY KEY, exam_id INTEGER, tipe TEXT, teks TEXT,
         opsi TEXT, kunci TEXT, poin INTEGER DEFAULT 1);
-    """)
-    c.commit()
-    c.close()
-
-@app.route("/")
-def home():
-    return redirect("/guru")
-
+    CREATE TABLE IF NOT EXISTS attempts(
+        id INTEGER PRIMARY KEY, exam_id INTEGER, nama TEXT, mulai REAL,
+        selesai REAL, terakhir REAL, nilai REAL);
+    CREATE TABLE IF NOT EXISTS answers(
+        attempt_id INTEGER, question_id INTEGER, jawaban TEXT,
+        PRIMARY KEY(attempt_id, question_id));""")
     
 
 # ======================= HARI 2: LOGIN GURU =======================
@@ -85,19 +83,8 @@ def guru_keluar():
     session.pop("guru", None)
     return redirect("/guru/login")
 
-@app.route("/guru")
-@guru
-def guru_home():
-    return page("""<div class="card"><h2>Dashboard Guru</h2>
-    <p>Login berhasil.</p><a class="btn" href="/guru/keluar">Keluar</a></div>""")
-  
 
-if __name__ == "__main__":
-    init_db()
-    app.run(host="0.0.0.0", port=5000, debug=True)
-
-
-    # ======================= KELOLA =======================
+    # ======================= HARI 2: KELOLA =======================
     
 def ambil_ujian(eid):
     e = db().execute("SELECT * FROM exams WHERE id=?", (eid,)).fetchone()
@@ -219,6 +206,122 @@ def hapus_soal(qid):
     db().execute("DELETE FROM questions WHERE id=?", (qid,))
     db().commit()
     return redirect(f"/guru/ujian/{q['exam_id']}")
+
+## ======================= HARI 4: sisi siswa =======================
+def attempt_siswa():
+    aid = session.get("aid")
+    return db().execute("SELECT * FROM attempts WHERE id=?", (aid,)).fetchone() if aid else None
+
+def selesaikan(a):
+    if not a["selesai"]:
+        db().execute("UPDATE attempts SET selesai=? WHERE id=?", (time.time(), a["id"]))
+        db().commit()
+
+
+@app.route("/")
+def home():
+    return page("""<div class="card"><h2>Masuk Ujian</h2>
+    {% if err %}<p class="err">{{err}}</p>{% endif %}
+    <form method="post" action="/masuk">
+    <label>Nama lengkap</label><input name="nama" required>
+    <label>Kode ujian (6 angka, dari guru)</label><input name="kode" required maxlength="6" inputmode="numeric">
+    <button>Masuk</button></form></div>
+    <a href="/guru" style="font-size:13px">Login guru</a>""", err=request.args.get("err"))
+
+@app.route("/masuk", methods=["POST"])
+def masuk():
+    nama = request.form["nama"].strip()[:60]
+    k = request.form["kode"].strip()
+    if not nama:
+        return redirect("/?err=Nama harus diisi")
+    for e in db().execute("SELECT * FROM exams WHERE aktif=1"):
+        if hmac.compare_digest(k, kode(e["id"])):
+            a = db().execute("SELECT * FROM attempts WHERE exam_id=? AND lower(nama)=lower(?)",
+                             (e["id"], nama)).fetchone()
+            if a and a["selesai"]:
+                return redirect("/?err=Anda sudah menyelesaikan ujian ini")
+            if not a:
+                cur = db().execute("INSERT INTO attempts(exam_id,nama,mulai,terakhir) VALUES(?,?,?,?)",
+                                   (e["id"], nama, time.time(), time.time()))
+                db().commit()
+                aid = cur.lastrowid
+            else:
+                aid = a["id"]
+            session["aid"] = aid
+            return redirect("/ujian")
+    return redirect("/?err=Kode salah atau sudah kedaluwarsa")
+
+@app.route("/ujian")
+def ujian():
+    a = attempt_siswa()
+    if not a:
+        return redirect("/")
+    if a["selesai"]:
+        return redirect("/selesai")
+    e = db().execute("SELECT * FROM exams WHERE id=?", (a["exam_id"],)).fetchone()
+    sisa = int(a["mulai"] + e["durasi"] * 60 - time.time())
+    if sisa <= 0:
+        selesaikan(a)
+        return redirect("/selesai")
+    qs = []
+    for q in db().execute("SELECT * FROM questions WHERE exam_id=? ORDER BY id", (e["id"],)):
+        qs.append(dict(q, opsi=json.loads(q["opsi"] or "[]")))
+    ans = {r["question_id"]: r["jawaban"] for r in
+           db().execute("SELECT * FROM answers WHERE attempt_id=?", (a["id"],))}
+    return page("""<div id="timer">Sisa waktu: <b id="t"></b> &nbsp;|&nbsp; {{a.nama}}</div>
+    <h2>{{e.judul}}</h2>
+    {% for q in qs %}<div class="card"><b>{{loop.index}}.</b> {{q.teks}}
+    {% if q.tipe=='pg' %}{% for o in q.opsi %}
+      <label class="opsi"><input type="radio" name="q{{q.id}}" value="{{o}}" data-q="{{q.id}}"
+      {{'checked' if ans.get(q.id)==o}}>{{o}}</label>{% endfor %}
+    {% else %}<input data-q="{{q.id}}" placeholder="Jawaban singkat" value="{{ans.get(q.id,'')}}">{% endif %}
+    </div>{% endfor %}
+    <button onclick="kirim()">Kirim Jawaban</button> <span id="st" class="ok"></span>
+    <script>
+    let s={{sisa}}, tm={};
+    function simpan(el){fetch('/simpan',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({qid:el.dataset.q,jawaban:el.value})}).then(r=>{
+      document.getElementById('st').textContent=r.ok?'Tersimpan':'Gagal menyimpan'});}
+    document.querySelectorAll('[data-q]').forEach(el=>{
+      el.addEventListener('input',()=>{clearTimeout(tm[el.dataset.q]);tm[el.dataset.q]=setTimeout(()=>simpan(el),500)});});
+    function kirim(force){if(force||confirm('Kirim jawaban? Tidak bisa diubah lagi.'))
+      fetch('/kirim',{method:'POST'}).then(()=>location='/selesai');}
+    setInterval(()=>{s--;if(s<=0){kirim(true);return}
+      document.getElementById('t').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0')},1000);
+    setInterval(()=>fetch('/simpan',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}),20000);
+    </script>""", a=a, e=e, qs=qs, ans=ans, sisa=sisa)
+
+@app.route("/simpan", methods=["POST"])
+def simpan():
+    a = attempt_siswa()
+    if not a or a["selesai"]:
+        return "", 403
+    d = request.get_json(silent=True) or {}
+    db().execute("UPDATE attempts SET terakhir=? WHERE id=?", (time.time(), a["id"]))
+    if d.get("qid"):
+        e = db().execute("SELECT durasi FROM exams WHERE id=?", (a["exam_id"],)).fetchone()
+        if time.time() > a["mulai"] + e["durasi"] * 60 + 5:
+            return "", 403
+        ok = db().execute("SELECT 1 FROM questions WHERE id=? AND exam_id=?",
+                          (d["qid"], a["exam_id"])).fetchone()
+        if ok:
+            db().execute("INSERT OR REPLACE INTO answers VALUES(?,?,?)",
+                         (a["id"], d["qid"], str(d.get("jawaban", ""))[:500]))
+    db().commit()
+    return "ok"
+
+@app.route("/kirim", methods=["POST"])
+def kirim():
+    a = attempt_siswa()
+    if a:
+        selesaikan(a)
+    return "ok"
+
+@app.route("/selesai")
+def selesai():
+    session.pop("aid", None)
+    return page("""<div class="card"><h2>Ujian selesai</h2>
+    <p>Jawaban Anda telah terkirim. Terima kasih.</p><a class="btn" href="/">Kembali</a></div>""")
 
 
 if __name__ == "__main__":
