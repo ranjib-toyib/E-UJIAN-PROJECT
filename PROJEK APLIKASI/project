@@ -1,3 +1,4 @@
+#=======================libary========================
 import sqlite3, json, hmac, hashlib, time
 from functools import wraps
 from flask import Flask, request, session, redirect, g, render_template_string, jsonify, abort
@@ -7,30 +8,30 @@ DB = "ujian.db"
 PASS_GURU = "guru321"     
 SECRET = "ganti-kunci-ini"      
 WINDOW = 900       
-
+#======================= halaman login siswa=========================
 app = Flask(__name__)
-app.secret_key = "ganti-kunci-ini"   # dipakai untuk session login
-
-
+app.secret_key = "ganti-kunci-ini"   
+#======================= koneksi database=========================
 def db():
     if "db" not in g:
         g.db = sqlite3.connect(DB)
         g.db.row_factory = sqlite3.Row
     return g.db
 
+# menutup koneksi database otomatis setiap kali sebuah request selesai,
 @app.teardown_appcontext
 def tutup_db(_):
     d = g.pop("db", None)
     if d:
         d.close()
-
+#======================= inisialisasi database=========================
 def init_db():
     c = sqlite3.connect(DB)
     c.executescript("""
     CREATE TABLE IF NOT EXISTS exams(
         id INTEGER PRIMARY KEY, judul TEXT, durasi INTEGER, aktif INTEGER DEFAULT 1);
     CREATE TABLE IF NOT EXISTS questions(
-        id INTEGER PRIMARY KEY, exam_id INTEGER, tipe TEXT, teks TEXT,
+        id INTEGER PRIMARY KEY, exam_id INTEGER, tipe TEXT, teks TEXT,        
         opsi TEXT, kunci TEXT, poin INTEGER DEFAULT 1);
     CREATE TABLE IF NOT EXISTS attempts(
         id INTEGER PRIMARY KEY, exam_id INTEGER, nama TEXT, mulai REAL,
@@ -41,6 +42,7 @@ def init_db():
     
 
 # ======================= HARI 2: LOGIN GURU =======================
+#tampilan website
 BASE = """<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Ujian</title>
 <style>
@@ -51,12 +53,25 @@ input,select,textarea{width:100%;padding:9px;margin:4px 0 10px;border:1px solid 
 button,.btn{background:#2563eb;color:#fff;border:0;padding:9px 16px;border-radius:6px;cursor:pointer;text-decoration:none}
 table{width:100%;border-collapse:collapse}td,th{padding:7px;border-bottom:1px solid #ddd;text-align:left}
 .err{color:#dc2626}
+.opsi{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:6px 0;
+  border:1px solid #d1d5db;border-radius:8px;cursor:pointer}
+.opsi:hover{background:#f3f4f6}
+.opsi input{width:auto;margin:0;flex-shrink:0}
+.opsi:has(input:checked){border-color:#2563eb;background:#eff6ff}
+.ok{color:#16a34a}
+#timer{position:sticky;top:0;background:#fff;padding:10px 14px;border-radius:8px;
+  margin-bottom:12px;box-shadow:0 1px 3px #0002;z-index:5}
+.kode{font-size:48px;font-weight:bold;letter-spacing:8px;color:#2563eb}
+.merah{background:#dc2626}
+.abu{background:#6b7280}
+form.inline{display:inline}
+input[type=number]{width:90px}
 </style></head><body><div class="w">{{inner}}</div></body></html>"""
 
 def page(body, **ctx):
     inner = Markup(render_template_string(body, **ctx))
     return render_template_string(BASE, inner=inner)
-
+#untuk membungkus fungsi login guru, jika belum login maka akan diarahkan ke halaman login
 def guru(f):
     @wraps(f)
     def w(*a, **k):
@@ -64,7 +79,7 @@ def guru(f):
             return redirect("/guru/login")
         return f(*a, **k)
     return w
-
+#======================= halaman login guru=========================
 @app.route("/guru/login", methods=["GET", "POST"])
 def guru_login():
     err = None
@@ -77,7 +92,7 @@ def guru_login():
     {% if err %}<p class="err">{{err}}</p>{% endif %}
     <form method="post"><input type="password" name="pw" placeholder="Password" required>
     <button>Masuk</button></form></div>""", err=err)
-
+#======================= logout guru=========================
 @app.route("/guru/keluar")
 def guru_keluar():
     session.pop("guru", None)
@@ -85,23 +100,23 @@ def guru_keluar():
 
 
     # ======================= HARI 2: KELOLA =======================
-    
+#mengambil satu data ujian dari tabel
 def ambil_ujian(eid):
     e = db().execute("SELECT * FROM exams WHERE id=?", (eid,)).fetchone()
     if not e:
         abort(404)
     return e
-
+#======================= kode ujian=========================
 def kode(exam_id):
     w = int(time.time() // WINDOW)
     h = hmac.new(SECRET.encode(), f"{exam_id}:{w}".encode(), hashlib.sha256).hexdigest()
     return str(int(h[:8], 16) % 1000000).zfill(6)
-
+#======================= sisa waktu kode=========================
 def sisa_kode():
     return WINDOW - int(time.time()) % WINDOW
 
 
-# (2) GANTI route /guru yang lama (yang hanya "Login berhasil") dengan ini:
+#====================== DASHBOARD GURU =======================
 @app.route("/guru", methods=["GET", "POST"])
 @guru
 def guru_home():
@@ -124,7 +139,7 @@ def guru_home():
     <td><a href="/guru/ujian/{{e.id}}">Kelola</a></td></tr>
     {% else %}<tr><td>Belum ada ujian</td></tr>{% endfor %}</table></div>""", exams=exams)
 
-
+#kelola ujian, menampilkan daftar soal, menambahkan soal baru, melihat hasil murid
 @app.route("/guru/ujian/<int:eid>")
 @guru
 def guru_ujian(eid):
@@ -132,6 +147,7 @@ def guru_ujian(eid):
     qs = db().execute("SELECT * FROM questions WHERE exam_id=? ORDER BY id", (eid,)).fetchall()
     return page("""<a href="/guru">&larr; Kembali</a>
     <h2>{{e.judul}} ({{e.durasi}} menit)</h2>
+    <a class="btn" href="/guru/ujian/{{e.id}}/hasil">Lihat nilai murid</a> 
 
     <div class="card" style="text-align:center"><div>Kode masuk siswa saat ini</div>
     <div class="kode" id="kode">------</div><div>Berganti dalam <b id="sisa">--</b></div>
@@ -163,13 +179,14 @@ def guru_ujian(eid):
       sisa.textContent=Math.floor(d.sisa/60)+':'+String(d.sisa%60).padStart(2,'0')})}
     muat();setInterval(muat,3000);
     </script>""", e=e, qs=qs)
-
+#kode ujian dan sisa waktu kode ujian
 @app.route("/guru/api/<int:eid>/kode")
 @guru
 def api_kode(eid):
     ambil_ujian(eid)
     return jsonify(kode=kode(eid), sisa=sisa_kode())
 
+#====================== HARI 3: CRUD SOAL =======================
 @app.route("/guru/ujian/<int:eid>/toggle", methods=["POST"])
 @guru
 def toggle(eid):
@@ -177,7 +194,7 @@ def toggle(eid):
     db().execute("UPDATE exams SET aktif=1-aktif WHERE id=?", (eid,))
     db().commit()
     return redirect(f"/guru/ujian/{eid}")
-
+#untuk menambahkan soal baru ke ujian, tipe soal bisa berupa pilihan ganda atau isian singkat
 @app.route("/guru/ujian/<int:eid>/soal", methods=["POST"])
 @guru
 def tambah_soal(eid):
@@ -196,7 +213,7 @@ def tambah_soal(eid):
                  (eid, f["tipe"], f["teks"].strip(), json.dumps(opsi), kunci, max(1, int(f["poin"]))))
     db().commit()
     return redirect(f"/guru/ujian/{eid}")
-
+#untuk menghapus soal dari ujian
 @app.route("/guru/soal/<int:qid>/hapus", methods=["POST"])
 @guru
 def hapus_soal(qid):
@@ -206,18 +223,58 @@ def hapus_soal(qid):
     db().execute("DELETE FROM questions WHERE id=?", (qid,))
     db().commit()
     return redirect(f"/guru/ujian/{q['exam_id']}")
-
+@app.route("/guru/ujian/<int:eid>/hasil")
+@guru
+#untuk menampilkan hasil ujian murid
+def guru_hasil(eid):
+    e = ambil_ujian(eid)
+    rows = []
+    for a in db().execute("SELECT * FROM attempts WHERE exam_id=? ORDER BY nama", (eid,)).fetchall():
+        dapat, total, nilai = hitung(a["id"], eid)
+        rows.append(dict(nama=a["nama"], dapat=dapat, total=total,
+                         nilai=nilai, selesai=bool(a["selesai"])))
+    return page("""<a href="/guru/ujian/{{e.id}}">&larr; Kembali</a>
+    <h2>Hasil: {{e.judul}}</h2>
+    <div class="card"><table>
+    <tr><th>No</th><th>Nama</th><th>Poin</th><th>Nilai</th><th>Status</th></tr>
+    {% for r in rows %}<tr><td>{{loop.index}}</td><td>{{r.nama}}</td>
+    <td>{{r.dapat}} / {{r.total}}</td><td><b>{{r.nilai}}</b></td>
+    <td>{{'Selesai' if r.selesai else 'Belum selesai'}}</td></tr>
+    {% else %}<tr><td colspan="5">Belum ada murid yang masuk</td></tr>{% endfor %}
+    </table></div>""", e=e, rows=rows)
 ## ======================= HARI 4: sisi siswa =======================
+#mengambil data ujian yang sedang dikerjakan siswa berdasarkan session id
 def attempt_siswa():
     aid = session.get("aid")
     return db().execute("SELECT * FROM attempts WHERE id=?", (aid,)).fetchone() if aid else None
-
+#untuk menghitung nilai ujian siswa berdasarkan jawaban yang diberikan
+def hitung(aid, eid):
+    qs = db().execute("SELECT * FROM questions WHERE exam_id=?", (eid,)).fetchall()
+    ans = {r["question_id"]: r["jawaban"] for r in
+           db().execute("SELECT * FROM answers WHERE attempt_id=?", (aid,))}
+    total = dapat = 0
+    for q in qs:
+        total += q["poin"]
+        j = (ans.get(q["id"]) or "").strip().lower()
+        if not j:
+            continue
+        if q["tipe"] == "isian":
+            kunci = [k.strip().lower() for k in q["kunci"].split("|")]
+        else:
+            kunci = [q["kunci"].strip().lower()]
+        if j in kunci:
+            dapat += q["poin"]
+    nilai = round(dapat / total * 100, 1) if total else 0
+    return dapat, total, nilai
+#untuk menyelesaikan ujian siswa, menghitung nilai dan menyimpan ke database
 def selesaikan(a):
     if not a["selesai"]:
-        db().execute("UPDATE attempts SET selesai=? WHERE id=?", (time.time(), a["id"]))
+        _, _, nilai = hitung(a["id"], a["exam_id"])
+        db().execute("UPDATE attempts SET selesai=?, nilai=? WHERE id=?",
+                     (time.time(), nilai, a["id"]))
         db().commit()
 
-
+#menampilkan halaman utama untuk siswa, meminta nama lengkap dan kode ujian
 @app.route("/")
 def home():
     return page("""<div class="card"><h2>Masuk Ujian</h2>
@@ -228,6 +285,7 @@ def home():
     <button>Masuk</button></form></div>
     <a href="/guru" style="font-size:13px">Login guru</a>""", err=request.args.get("err"))
 
+#memproses login siswa, memeriksa kode ujian dan nama, membuat attempt baru jika belum ada, dan menyimpan ke session
 @app.route("/masuk", methods=["POST"])
 def masuk():
     nama = request.form["nama"].strip()[:60]
@@ -251,6 +309,7 @@ def masuk():
             return redirect("/ujian")
     return redirect("/?err=Kode salah atau sudah kedaluwarsa")
 
+#menampilkan halaman ujian untuk siswa, menampilkan soal dan timer, menyimpan jawaban secara otomatis, dan mengirim jawaban saat selesai
 @app.route("/ujian")
 def ujian():
     a = attempt_siswa()
@@ -291,6 +350,7 @@ def ujian():
     setInterval(()=>fetch('/simpan',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}),20000);
     </script>""", a=a, e=e, qs=qs, ans=ans, sisa=sisa)
 
+#berfungsi untuk menyimpan jawaban siswa ke database, memeriksa apakah ujian sudah selesai atau tidak, dan memperbarui waktu terakhir siswa mengerjakan ujian
 @app.route("/simpan", methods=["POST"])
 def simpan():
     a = attempt_siswa()
@@ -309,21 +369,21 @@ def simpan():
                          (a["id"], d["qid"], str(d.get("jawaban", ""))[:500]))
     db().commit()
     return "ok"
-
+#kirim jawaban siswa ke database, menghitung nilai ujian, dan menandai ujian sebagai selesai
 @app.route("/kirim", methods=["POST"])
 def kirim():
     a = attempt_siswa()
     if a:
         selesaikan(a)
     return "ok"
-
+#menmbuhkan session siswa dan menampilkan halaman selesai ujian
 @app.route("/selesai")
 def selesai():
     session.pop("aid", None)
     return page("""<div class="card"><h2>Ujian selesai</h2>
     <p>Jawaban Anda telah terkirim. Terima kasih.</p><a class="btn" href="/">Kembali</a></div>""")
 
-
+#jalankan aplikasi Flask, inisialisasi database, dan jalankan server pada host
 if __name__ == "__main__":
     init_db()
     app.run(host="0.0.0.0", port=5000, debug=True)
