@@ -1,5 +1,5 @@
 #=======================libary========================
-import sqlite3, json, hmac, hashlib, time
+import sqlite3, json, hmac, hashlib, time, random
 from functools import wraps
 from flask import Flask, request, session, redirect, g, render_template_string, jsonify, abort
 from markupsafe import Markup
@@ -8,6 +8,8 @@ DB = "ujian.db"
 PASS_GURU = "guru321"     
 SECRET = "ganti-kunci-ini"      
 WINDOW = 900       
+ACAK_SOAL = True     # acak urutan soal
+ACAK_OPSI = True     # acak urutan opsi pilihan ganda
 #======================= halaman login siswa=========================
 app = Flask(__name__)
 app.secret_key = "ganti-kunci-ini"   
@@ -325,6 +327,13 @@ def ujian():
     qs = []
     for q in db().execute("SELECT * FROM questions WHERE exam_id=? ORDER BY id", (e["id"],)):
         qs.append(dict(q, opsi=json.loads(q["opsi"] or "[]")))
+        rnd = random.Random(a["id"])          
+    if ACAK_SOAL:                          
+        rnd.shuffle(qs)                    
+    if ACAK_OPSI:                          
+        for q in qs:                       
+            if q["tipe"] == "pg":          
+                rnd.shuffle(q["opsi"]) 
     ans = {r["question_id"]: r["jawaban"] for r in
            db().execute("SELECT * FROM answers WHERE attempt_id=?", (a["id"],))}
     return page("""<div id="timer">Sisa waktu: <b id="t"></b> &nbsp;|&nbsp; {{a.nama}}</div>
