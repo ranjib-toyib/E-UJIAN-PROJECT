@@ -1,7 +1,7 @@
 #=======================libary========================
-import sqlite3, json, hmac, hashlib, time, random
+import sqlite3, json, hmac, hashlib, time, random, csv , io
 from functools import wraps
-from flask import Flask, request, session, redirect, g, render_template_string, jsonify, abort
+from flask import Flask, request, session, redirect, g, render_template_string, jsonify, abort , Response
 from markupsafe import Markup
 
 DB = "ujian.db"
@@ -244,7 +244,8 @@ def guru_hasil(eid):
                          nilai=nilai, selesai=bool(a["selesai"]),
                          pindah=a["pindah"] or 0))
     return page("""<a href="/guru/ujian/{{e.id}}">&larr; Kembali</a>
-    <h2>Hasil: {{e.judul}}</h2>
+    <h2>Hasil: {{e.judul}}</h2>]
+    <a class="btn" href="/guru/ujian/{{e.id}}/unduh">Unduh nilai (Excel/CSV)</a>
     <div class="card"><table>
     <tr><th>No</th><th>Nama</th><th>Poin</th><th>Nilai</th><th>Pindah tab</th><th>Status</th></tr>
     {% for r in rows %}<tr><td>{{loop.index}}</td><td>{{r.nama}}</td>
@@ -253,6 +254,24 @@ def guru_hasil(eid):
     <td>{{'Selesai' if r.selesai else 'Belum selesai'}}</td></tr>
     {% else %}<tr><td colspan="6">Belum ada murid yang masuk</td></tr>{% endfor %}
     </table></div>""", e=e, rows=rows)
+
+#mengunduh rekap nilai ujian dalam bentuk file CSV (bisa dibuka di Excel)
+@app.route("/guru/ujian/<int:eid>/unduh")
+@guru
+def guru_unduh(eid):
+    e = ambil_ujian(eid)
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["No", "Nama", "Poin", "Total Poin", "Nilai", "Pindah Tab", "Status"])
+    no = 0
+    for a in db().execute("SELECT * FROM attempts WHERE exam_id=? ORDER BY nama", (eid,)).fetchall():
+        no += 1
+        dapat, total, nilai = hitung(a["id"], eid)
+        w.writerow([no, a["nama"], dapat, total, nilai, a["pindah"] or 0,
+                    "Selesai" if a["selesai"] else "Belum selesai"])
+    data = "\ufeff" + out.getvalue()
+    return Response(data, mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=nilai_ujian.csv"})
 ## ======================= HARI 4: sisi siswa =======================
 #mengambil data ujian yang sedang dikerjakan siswa berdasarkan session id
 def attempt_siswa():
