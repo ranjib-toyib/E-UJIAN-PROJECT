@@ -1,4 +1,4 @@
-#=======================libary========================
+#=======================libary======================== 1
 import sqlite3, json, hmac, hashlib, time, random, csv , io
 from functools import wraps
 from flask import Flask, request, session, redirect, g, render_template_string, jsonify, abort , Response
@@ -6,8 +6,9 @@ from markupsafe import Markup
 
 DB = "ujian.db"
 PASS_GURU = "guru321"     
-SECRET = "ganti-kunci-ini"      
-WINDOW = 900       
+SECRET = "ganti-kunci-ini"
+WINDOW = 60   
+
 ACAK_SOAL = True     # acak urutan soal
 ACAK_OPSI = True     # acak urutan opsi pilihan ganda
 #======================= halaman login siswa=========================
@@ -26,7 +27,7 @@ def tutup_db(_):
     d = g.pop("db", None)
     if d:
         d.close()
-#======================= inisialisasi database=========================
+#======================= inisialisasi database========================= 2
 def init_db():
     c = sqlite3.connect(DB)
     c.executescript("""
@@ -87,7 +88,7 @@ def guru(f):
             return redirect("/guru/login")
         return f(*a, **k)
     return w
-#======================= halaman login guru=========================
+#======================= halaman login guru========================= 3
 @app.route("/guru/login", methods=["GET", "POST"])
 def guru_login():
     err = None
@@ -119,12 +120,11 @@ def kode(exam_id):
     w = int(time.time() // WINDOW)
     h = hmac.new(SECRET.encode(), f"{exam_id}:{w}".encode(), hashlib.sha256).hexdigest()
     return str(int(h[:8], 16) % 1000000).zfill(6)
-#======================= sisa waktu kode=========================
 def sisa_kode():
     return WINDOW - int(time.time()) % WINDOW
 
 
-#====================== DASHBOARD GURU =======================
+#====================== DASHBOARD GURU ======================= 4
 @app.route("/guru", methods=["GET", "POST"])
 @guru
 def guru_home():
@@ -147,7 +147,7 @@ def guru_home():
     <td><a href="/guru/ujian/{{e.id}}">Kelola</a></td></tr>
     {% else %}<tr><td>Belum ada ujian</td></tr>{% endfor %}</table></div>""", exams=exams)
 
-#kelola ujian, menampilkan daftar soal, menambahkan soal baru, melihat hasil murid
+
 @app.route("/guru/ujian/<int:eid>")
 @guru
 def guru_ujian(eid):
